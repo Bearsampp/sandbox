@@ -46,8 +46,25 @@ jobs:
           existing = p("existing.md").read_text(encoding="utf-8") if p("existing.md").exists() else ""
           existing = re.sub(r"<!-- changelog-start -->.*?<!-- changelog-end -->\n?", "", existing, flags=re.S).strip()
           lines = p("generated.md").read_text(encoding="utf-8").splitlines()
-          kept = [l for l in lines if not re.match(r"^\*\s*Update\s+(?:downloads|stats)\s+(?:tracking\s+)?snapshot", l)]
+          def is_stats_noise(line):
+              # GitHub's generated notes commonly use `*`, but can return
+              # `-` bullets depending on the repository's notes format.
+              if not re.match(r"^\s*[-*]\s+", line):
+                  return False
+              text = line.casefold()
+              # These are automated PRs that refresh the combined releases
+              # index. They are operational data updates, not release changes.
+              return (
+                  bool(re.search(r"update combined releases? json", text))
+                  or (
+                      ("stats" in text or "downloads" in text)
+                      and any(token in text for token in ("json", "snapshot", "tracking", "chart"))
+                  )
+              )
+
+          kept = [l for l in lines if not is_stats_noise(l)]
           out = []
+          seen_entries = set()
           i = 0
           while i < len(kept):
               line = kept[i]
@@ -61,9 +78,18 @@ jobs:
               if line.strip() == "" and out and out[-1].strip() == "":
                   i += 1
                   continue
+              # GitHub's generated notes can repeat an entry when multiple
+              # merged PRs resolve to the same underlying change. Keep the
+              # first copy so a single run produces a clean changelog block.
+              if re.match(r"^\s*[-*]\s+", line):
+                  key = re.sub(r"\s+", " ", line).strip().casefold()
+                  if key in seen_entries:
+                      i += 1
+                      continue
+                  seen_entries.add(key)
               out.append(line)
               i += 1
-          if not any(l.startswith("* ") for l in out):
+          if not any(re.match(r"^\s*[-*]\s+", l) for l in out):
               print("Nothing to add; leaving release body unchanged.")
               raise SystemExit(0)
           generated = "\n".join(out).strip()
