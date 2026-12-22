@@ -1,0 +1,47 @@
+name: Reusable OpenRouter PR Assistant
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        required: true
+        type: number
+      command:
+        required: true
+        type: string
+      argument:
+        required: false
+        type: string
+        default: ""
+    secrets:
+      OPENROUTER_KEY:
+        required: true
+      BEARSAMPP_BOT_PAT:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  execute-command:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Run reusable PR command
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WRITE_TOKEN: ${{ secrets.BEARSAMPP_BOT_PAT }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_KEY }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          COMMAND: ${{ inputs.command }}
+          ARGUMENT: ${{ inputs.argument }}
+        run: python3 .github/scripts/pr_assistant.py
