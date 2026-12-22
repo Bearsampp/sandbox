@@ -26,8 +26,15 @@ jobs:
 
     runs-on: ubuntu-26.04
 
-    # only run for dependabot PRs
-    if: ${{ github.actor == 'dependabot[bot]' }}
+    if: >-
+      ${{
+        github.actor == 'dependabot[bot]' ||
+        (
+          github.event.pull_request.user.login == 'N6REJ' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          github.head_ref == 'repo-sync/settings/default'
+        )
+      }}
 
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -37,20 +44,32 @@ jobs:
 
     steps:
       - id: dependabot
+        if: ${{ github.actor == 'dependabot[bot]' }}
         uses: dependabot/fetch-metadata@v3
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: auto merge conditions
         id: auto-merge
-        if: |
-          (
-            steps.dependabot.outputs.update-type == 'version-update:semver-patch' &&
-            contains('direct:production,indirect:production', steps.dependabot.outputs.dependency-type)
-          ) || (
-            steps.dependabot.outputs.update-type == 'version-update:semver-minor' &&
-            contains('direct:development,indirect:development', steps.dependabot.outputs.dependency-type)
-          )
+        if: >-
+          ${{
+            (
+              github.actor == 'dependabot[bot]' &&
+              (
+                (
+                  steps.dependabot.outputs.update-type == 'version-update:semver-patch' &&
+                  contains('direct:production,indirect:production', steps.dependabot.outputs.dependency-type)
+                ) || (
+                  steps.dependabot.outputs.update-type == 'version-update:semver-minor' &&
+                  contains('direct:development,indirect:development', steps.dependabot.outputs.dependency-type)
+                )
+              )
+            ) || (
+              github.event.pull_request.user.login == 'N6REJ' &&
+              github.event.pull_request.head.repo.full_name == github.repository &&
+              github.head_ref == 'repo-sync/settings/default'
+            )
+          }}
         run: echo "::notice ::auto-merge conditions satisfied"
 
       - name: auto approve pr
@@ -60,7 +79,6 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.BEARSAMPP_BOT_PAT }}
         run: |
           gh pr review --approve "$PR_URL"
-          gh pr merge --rebase "$PR_URL" --repo "${{ github.repository }}" \
-            || gh pr merge --squash "$PR_URL" --repo "${{ github.repository }}" \
-            || gh pr merge --merge "$PR_URL" --repo "${{ github.repository }}" \
-            || echo "Merge skipped (PR already merged or not mergeable)."
+          gh pr merge --auto --rebase "$PR_URL" --repo "${{ github.repository }}" \
+            || gh pr merge --auto --squash "$PR_URL" --repo "${{ github.repository }}" \
+            || gh pr merge --auto --merge "$PR_URL" --repo "${{ github.repository }}"
