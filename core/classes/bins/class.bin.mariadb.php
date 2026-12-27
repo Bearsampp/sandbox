@@ -852,8 +852,8 @@ class BinMariadb extends Module
             }
 
             if (file_exists($installDbExe)) {
-                $cmd = '"' . Path::formatWindowsPath($installDbExe) . '"';
-                $cmd .= ' --datadir="' . Path::formatWindowsPath($dataDir) . '"';
+                $cmd = '"' . Sanitizer::sanitizeQuotedBatchValue(Path::formatWindowsPath($installDbExe)) . '"';
+                $cmd .= ' --datadir="' . Sanitizer::sanitizeQuotedBatchValue(Path::formatWindowsPath($dataDir)) . '"';
 
                 try {
                     Batch::exec('initializeMariadb', $cmd, 60);
