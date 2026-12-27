@@ -47,6 +47,19 @@ class Batch
     private static function writeLog($log)
     {
         global $bearsamppRoot;
+
+        // Batch scripts can contain database credentials; never persist them
+        // to the batch log in cleartext.
+        $log = preg_replace(
+            array(
+                '/(--password[= ])(?:"[^"\r\n]*"|\S+)/i',
+                '/(\b(?:MYSQL_PWD|PGPASSWORD)=)(?:"[^"\r\n]*"|\S+)/i',
+                '/(\bpassword\s*=\s*)(?:"[^"\r\n]*"|\S+)/i',
+            ),
+            '$1***',
+            (string)$log
+        );
+
         Log::debug($log, Path::getBatchLogFilePath());
     }
 
