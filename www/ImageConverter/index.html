@@ -415,7 +415,7 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
 </style>
 </head>
 <body>
-<div class="tga-app" data-tga-app data-tga-messages="{&quot;selectValid&quot;:&quot;Please select valid image files (PNG, JPG, WebP, BMP, TGA, GIF, ICO, SVG).&quot;,&quot;readError&quot;:&quot;Could not read %1$s: %2$s&quot;,&quot;resizeError&quot;:&quot;Could not resize %1$s: %2$s&quot;,&quot;tgaUnsupported&quot;:&quot;Unsupported TGA format (supports 24/32-bit uncompressed or RLE).&quot;,&quot;imageTooLarge&quot;:&quot;Image %1$s (%2$s MP) exceeds the limit of %3$s px per side and %4$s MP total.&quot;,&quot;encodeFailed&quot;:&quot;Could not encode image as %1$s.&quot;,&quot;webpFallback&quot;:&quot;WebP encoding is not available in this browser; saving as PNG instead.&quot;,&quot;svgRenderFailed&quot;:&quot;The SVG could not be rendered by the browser.&quot;,&quot;svgRasterizeFailed&quot;:&quot;SVG content could not be rasterized (it may reference external files).&quot;,&quot;fileReadFailed&quot;:&quot;Could not read file.&quot;,&quot;removeTitle&quot;:&quot;Remove&quot;,&quot;downloadSingle&quot;:&quot;Convert \u0026 Download .%s&quot;,&quot;downloadItem&quot;:&quot;Download .%s&quot;,&quot;buildingZip&quot;:&quot;Building ZIP (%1$s files)...&quot;}">
+<div class="tga-app" data-tga-app data-tga-messages="{&quot;selectValid&quot;:&quot;Please select valid image files (PNG, JPG, WebP, BMP, TGA, GIF, ICO, SVG).&quot;,&quot;readError&quot;:&quot;Could not read %1$s: %2$s&quot;,&quot;resizeError&quot;:&quot;Could not resize %1$s: %2$s&quot;,&quot;tgaUnsupported&quot;:&quot;Unsupported TGA format (supports 24/32-bit uncompressed or RLE).&quot;,&quot;imageTooLarge&quot;:&quot;Image %1$s (%2$s MP) exceeds the limit of %3$s px per side and %4$s MP total.&quot;,&quot;encodeFailed&quot;:&quot;Could not encode image as %1$s.&quot;,&quot;webpFallback&quot;:&quot;WebP encoding is not available in this browser; saving as PNG instead.&quot;,&quot;downloadError&quot;:&quot;Could not convert %1$s: %2$s&quot;,&quot;zipError&quot;:&quot;Could not build ZIP archive: %1$s&quot;,&quot;svgRenderFailed&quot;:&quot;The SVG could not be rendered by the browser.&quot;,&quot;svgRasterizeFailed&quot;:&quot;SVG content could not be rasterized (it may reference external files).&quot;,&quot;fileReadFailed&quot;:&quot;Could not read file.&quot;,&quot;removeTitle&quot;:&quot;Remove&quot;,&quot;downloadSingle&quot;:&quot;Convert \u0026 Download .%s&quot;,&quot;downloadItem&quot;:&quot;Download .%s&quot;,&quot;buildingZip&quot;:&quot;Building ZIP (%1$s files)...&quot;}">
     <section class="tga-about">
         <h3>About This Free Browser-Based Image Converter</h3>
         <p>This tool converts images directly inside your web browser using HTML5 Canvas technology. Because your files never leave your computer or upload to a remote server, conversion is instantaneous and completely private.</p>
@@ -598,6 +598,8 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       imageTooLarge: 'Image %1$s (%2$s MP) exceeds the limit of %3$s px per side and %4$s MP total.',
       encodeFailed: 'Could not encode image as %1$s.',
       webpFallback: 'WebP encoding is not available in this browser; saving as PNG instead.',
+      downloadError: 'Could not convert %1$s: %2$s',
+      zipError: 'Could not build ZIP archive: %1$s',
       svgRenderFailed: 'The SVG could not be rendered by the browser.',
       svgRasterizeFailed: 'SVG content could not be rasterized (it may reference external files).',
       fileReadFailed: 'Could not read file.',
@@ -1517,9 +1519,13 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       return { blob: pngBlob, ext: 'png' };
     }
     async function downloadSingleItem(item) {
-      const result = await encodeItemToTargetFormat(item);
-      const icoTag = result.ext === 'ico' ? '_' + icoSizeSelect.value + 'px' : '';
-      triggerDownload(result.blob, item.baseName + icoTag + getSuffix() + '.' + result.ext);
+      try {
+        const result = await encodeItemToTargetFormat(item);
+        const icoTag = result.ext === 'ico' ? '_' + icoSizeSelect.value + 'px' : '';
+        triggerDownload(result.blob, item.baseName + icoTag + getSuffix() + '.' + result.ext);
+      } catch (err) {
+        alert(getMessage('downloadError', item.origName, err.message));
+      }
     }
 
     downloadSingleBtn.addEventListener('click', function() {
@@ -1538,26 +1544,26 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       setTimeout(async function() {
         try {
           const suffix = getSuffix();
-          const usedNames = new Map();
+          const usedNames = new Set();
           const zipEntries = [];
 
           for (let i = 0; i < loadedItems.length; i++) {
             const item = loadedItems.at(i);
             const result = await encodeItemToTargetFormat(item);
             const icoTag = result.ext === 'ico' ? '_' + icoSizeSelect.value + 'px' : '';
+            const baseName = item.baseName + icoTag + suffix;
 
-            let fileName = item.baseName + icoTag + suffix;
-            if (usedNames.has(fileName)) {
-              const count = usedNames.get(fileName) + 1;
-              usedNames.set(fileName, count);
-              fileName = fileName + '_' + count;
-            } else {
-              usedNames.set(fileName, 1);
+            let finalName = baseName + '.' + result.ext;
+            let count = 2;
+            while (usedNames.has(finalName)) {
+              finalName = baseName + '_' + count + '.' + result.ext;
+              count++;
             }
+            usedNames.add(finalName);
 
             const bytes = new Uint8Array(await result.blob.arrayBuffer());
             zipEntries.push({
-              name: fileName + '.' + result.ext,
+              name: finalName,
               data: bytes
             });
           }
@@ -1565,6 +1571,8 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
           const zipBlob = buildUncompressedZip(zipEntries);
           const fmt = outputFormatSelect.value;
           triggerDownload(zipBlob, 'converted_' + fmt + '_files' + suffix + '.zip');
+        } catch (err) {
+          alert(getMessage('zipError', err.message));
         } finally {
           downloadZipBtn.disabled = false;
           downloadZipBtn.innerHTML = originalHTML;
