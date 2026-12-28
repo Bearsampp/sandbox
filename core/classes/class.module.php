@@ -349,7 +349,9 @@ abstract class Module
 
         $path    = $tmpDir . '/bearsampp-' . preg_replace('/[^a-zA-Z0-9_-]/', '', $prefix) . '-' . bin2hex(random_bytes(8)) . '.cnf';
         $escape  = static function ($value) {
-            return str_replace('\\', '\\\\', $value);
+            $value = str_replace('\\', '\\\\', $value);
+            $value = str_replace('"', '\\"', $value);
+            return '"' . $value . '"';
         };
         $content = '[client]' . PHP_EOL;
         if ($user !== '') {
