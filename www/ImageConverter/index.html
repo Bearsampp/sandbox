@@ -415,7 +415,7 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
 </style>
 </head>
 <body>
-<div class="tga-app" data-tga-app data-tga-messages="{&quot;selectValid&quot;:&quot;Please select valid image files (PNG, JPG, WebP, BMP, TGA, GIF, ICO, SVG).&quot;,&quot;readError&quot;:&quot;Could not read %1$s: %2$s&quot;,&quot;resizeError&quot;:&quot;Could not resize %1$s: %2$s&quot;,&quot;tgaUnsupported&quot;:&quot;Unsupported TGA format (supports 24/32-bit uncompressed or RLE).&quot;,&quot;svgRenderFailed&quot;:&quot;The SVG could not be rendered by the browser.&quot;,&quot;svgRasterizeFailed&quot;:&quot;SVG content could not be rasterized (it may reference external files).&quot;,&quot;fileReadFailed&quot;:&quot;Could not read file.&quot;,&quot;removeTitle&quot;:&quot;Remove&quot;,&quot;downloadSingle&quot;:&quot;Convert \u0026 Download .%s&quot;,&quot;downloadItem&quot;:&quot;Download .%s&quot;,&quot;buildingZip&quot;:&quot;Building ZIP (%1$s files)...&quot;}">
+<div class="tga-app" data-tga-app data-tga-messages="{&quot;selectValid&quot;:&quot;Please select valid image files (PNG, JPG, WebP, BMP, TGA, GIF, ICO, SVG).&quot;,&quot;readError&quot;:&quot;Could not read %1$s: %2$s&quot;,&quot;resizeError&quot;:&quot;Could not resize %1$s: %2$s&quot;,&quot;tgaUnsupported&quot;:&quot;Unsupported TGA format (supports 24/32-bit uncompressed or RLE).&quot;,&quot;imageTooLarge&quot;:&quot;Image %1$s (%2$s MP) exceeds the limit of %3$s px per side and %4$s MP total.&quot;,&quot;svgRenderFailed&quot;:&quot;The SVG could not be rendered by the browser.&quot;,&quot;svgRasterizeFailed&quot;:&quot;SVG content could not be rasterized (it may reference external files).&quot;,&quot;fileReadFailed&quot;:&quot;Could not read file.&quot;,&quot;removeTitle&quot;:&quot;Remove&quot;,&quot;downloadSingle&quot;:&quot;Convert \u0026 Download .%s&quot;,&quot;downloadItem&quot;:&quot;Download .%s&quot;,&quot;buildingZip&quot;:&quot;Building ZIP (%1$s files)...&quot;}">
     <section class="tga-about">
         <h3>About This Free Browser-Based Image Converter</h3>
         <p>This tool converts images directly inside your web browser using HTML5 Canvas technology. Because your files never leave your computer or upload to a remote server, conversion is instantaneous and completely private.</p>
@@ -576,12 +576,26 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
 
     const singleCtx = singleCanvas.getContext('2d');
     const DEFAULT_SVG_RENDER_SIZE = 1024;
+    const MAX_IMAGE_DIMENSION = 8192;
+    const MAX_IMAGE_PIXELS = 16000000;
+
+    function validateImageDimensions(width, height) {
+      const totalPixels = width * height;
+      if (!(width > 0 && height > 0) ||
+          width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION ||
+          totalPixels > MAX_IMAGE_PIXELS) {
+        const mp = (totalPixels / 1000000).toFixed(1);
+        const maxMp = MAX_IMAGE_PIXELS / 1000000;
+        throw new Error(getMessage('imageTooLarge', width + 'x' + height, mp, MAX_IMAGE_DIMENSION, maxMp));
+      }
+    }
 
     const fallbackMessages = {
       selectValid: 'Please select valid image files (PNG, JPG, WebP, BMP, TGA, GIF, ICO, SVG).',
       readError: 'Could not read %1$s: %2$s',
       resizeError: 'Could not resize %1$s: %2$s',
       tgaUnsupported: 'Unsupported TGA format (supports 24/32-bit uncompressed or RLE).',
+      imageTooLarge: 'Image %1$s (%2$s MP) exceeds the limit of %3$s px per side and %4$s MP total.',
       svgRenderFailed: 'The SVG could not be rendered by the browser.',
       svgRasterizeFailed: 'SVG content could not be rasterized (it may reference external files).',
       fileReadFailed: 'Could not read file.',
@@ -791,6 +805,8 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
         throw new Error(getMessage('tgaUnsupported'));
       }
 
+      validateImageDimensions(width, height);
+
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
@@ -949,8 +965,11 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       height = Math.max(1, Math.round(height));
 
       // Avoid allocating enormous canvases for unusual SVGs while keeping aspect ratio.
-      const maxDimension = 8192;
-      const fitScale = Math.min(1, maxDimension / Math.max(width, height));
+      const fitScale = Math.min(
+        1,
+        MAX_IMAGE_DIMENSION / Math.max(width, height),
+        Math.sqrt(MAX_IMAGE_PIXELS / (width * height))
+      );
       if (fitScale < 1) {
         width = Math.max(1, Math.round(width * fitScale));
         height = Math.max(1, Math.round(height * fitScale));
@@ -1028,6 +1047,8 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
           entry.item.height = entry.rendered.height;
           entry.item.originalImageData = entry.rendered.originalImageData;
           entry.item.canvas = entry.rendered.canvas;
+          entry.item.adjustedPercent = null;
+          entry.item.adjustedData = null;
         });
         renderWorkspace();
       } finally {
@@ -1120,22 +1141,31 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
             reader.onload = function(event) {
               img = new Image();
               img.onload = function() {
-                const offCanvas = document.createElement('canvas');
-                offCanvas.width = img.width;
-                offCanvas.height = img.height;
-                const offCtx = offCanvas.getContext('2d');
-                offCtx.drawImage(img, 0, 0);
-                const origData = offCtx.getImageData(0, 0, img.width, img.height);
+                try {
+                  const width = img.naturalWidth || img.width;
+                  const height = img.naturalHeight || img.height;
+                  validateImageDimensions(width, height);
 
-                finish({
-                  id: Math.random().toString(36).slice(2, 9),
-                  baseName: baseName,
-                  origName: file.name,
-                  width: img.width,
-                  height: img.height,
-                  originalImageData: origData,
-                  canvas: offCanvas
-                });
+                  const offCanvas = document.createElement('canvas');
+                  offCanvas.width = width;
+                  offCanvas.height = height;
+                  const offCtx = offCanvas.getContext('2d');
+                  offCtx.drawImage(img, 0, 0);
+                  const origData = offCtx.getImageData(0, 0, width, height);
+
+                  finish({
+                    id: Math.random().toString(36).slice(2, 9),
+                    baseName: baseName,
+                    origName: file.name,
+                    width: width,
+                    height: height,
+                    originalImageData: origData,
+                    canvas: offCanvas
+                  });
+                } catch (err) {
+                  alert(getMessage('readError', file.name, err.message));
+                  finish(null);
+                }
               };
               img.onerror = function() {
                 finish(null);
@@ -1164,6 +1194,8 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       workspaceSection.classList.remove('tga-hidden');
       const fmt = outputFormatSelect.value;
 
+      const percent = parseFloat(brightnessRange.value) || 0;
+
       if (loadedItems.length === 1) {
         const item = loadedItems.at(0);
         singlePreviewContainer.classList.remove('tga-hidden');
@@ -1173,7 +1205,7 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
 
         singleCanvas.width = item.width;
         singleCanvas.height = item.height;
-        singleCtx.putImageData(item.originalImageData, 0, 0);
+        singleCtx.putImageData(getAdjustedImageData(item, percent), 0, 0);
         singleFileMeta.textContent = item.origName + ' (' + item.width + 'x' + item.height + ' px)';
       } else {
         singlePreviewContainer.classList.add('tga-hidden');
@@ -1190,7 +1222,14 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
 
           const thumbWrap = document.createElement('div');
           thumbWrap.className = 'tga-item-thumb tga-checker';
-          thumbWrap.appendChild(item.canvas);
+          const thumbCanvas = document.createElement('canvas');
+          thumbCanvas.width = item.width;
+          thumbCanvas.height = item.height;
+          const thumbCtx = thumbCanvas.getContext('2d');
+          thumbCtx.putImageData(getAdjustedImageData(item, percent), 0, 0);
+          item.previewCanvas = thumbCanvas;
+          item.previewCtx = thumbCtx;
+          thumbWrap.appendChild(thumbCanvas);
 
           const title = document.createElement('div');
           title.className = 'tga-item-name';
@@ -1237,20 +1276,14 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
 
     function applyInstantPreviewFilter() {
       const percent = parseFloat(brightnessRange.value) || 0;
-      let filterCss = 'none';
-
-      if (percent > 0) {
-        const b = 1 + (percent / 100) * 1.2;
-        const c = 1 - (percent / 100) * 0.5;
-        filterCss = 'brightness(' + b.toFixed(2) + ') contrast(' + c.toFixed(2) + ')';
-      } else if (percent < 0) {
-        const keep = 1 - (Math.abs(percent) / 100);
-        filterCss = 'brightness(' + keep.toFixed(2) + ')';
+      if (loadedItems.length === 1) {
+        const item = loadedItems[0];
+        singleCtx.putImageData(getAdjustedImageData(item, percent), 0, 0);
       }
-
-      singleCanvas.style.filter = filterCss;
       loadedItems.forEach(item => {
-        item.canvas.style.filter = filterCss;
+        if (item.previewCtx) {
+          item.previewCtx.putImageData(getAdjustedImageData(item, percent), 0, 0);
+        }
       });
     }
 
@@ -1301,6 +1334,14 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       return output;
     }
 
+    function getAdjustedImageData(item, percent) {
+      if (item.adjustedPercent !== percent || !item.adjustedData) {
+        item.adjustedData = computeAdjustedImageData(item.canvas.getContext('2d'), item.originalImageData, percent);
+        item.adjustedPercent = percent;
+      }
+      return item.adjustedData;
+    }
+
     function getSuffix() {
       const val = parseInt(brightnessRange.value, 10) || 0;
       if (val > 0) return '_lightened_' + val + 'pct';
@@ -1340,7 +1381,7 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       baseCanvas.width = item.width;
       baseCanvas.height = item.height;
       const baseCtx = baseCanvas.getContext('2d');
-      const adjusted = computeAdjustedImageData(baseCtx, item.originalImageData, percent);
+      const adjusted = getAdjustedImageData(item, percent);
       baseCtx.putImageData(adjusted, 0, 0);
 
       if (fmt === 'svg') {
