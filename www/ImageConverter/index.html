@@ -656,6 +656,12 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
     let loadRequestId = 0;
     const pendingFileLoads = new Set();
 
+    function createAbortError() {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      return err;
+    }
+
     function cancelPendingFileLoads() {
       pendingFileLoads.forEach(cancel => cancel());
       pendingFileLoads.clear();
@@ -924,21 +930,48 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       return svgText.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
     }
 
-    function readFileText(file) {
-      if (typeof file.text === 'function') return file.text();
+    function readFileText(file, signal) {
+      if (signal && signal.aborted) return Promise.reject(createAbortError());
       return new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error || new Error(getMessage('fileReadFailed')));
+        const onAbort = () => {
+          reader.onload = null;
+          reader.onerror = null;
+          if (reader.readyState === FileReader.LOADING) reader.abort();
+          reject(createAbortError());
+        };
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        reader.onload = () => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          resolve(String(reader.result));
+        };
+        reader.onerror = () => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          reject(reader.error || new Error(getMessage('fileReadFailed')));
+        };
         reader.readAsText(file);
       });
     }
 
-    function loadHtmlImage(src) {
+    function loadHtmlImage(src, signal) {
+      if (signal && signal.aborted) return Promise.reject(createAbortError());
       return new Promise((resolve, reject) => {
         const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error(getMessage('svgRenderFailed')));
+        const onAbort = () => {
+          img.onload = null;
+          img.onerror = null;
+          img.src = '';
+          reject(createAbortError());
+        };
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
+        img.onload = () => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          resolve(img);
+        };
+        img.onerror = () => {
+          if (signal) signal.removeEventListener('abort', onAbort);
+          reject(new Error(getMessage('svgRenderFailed')));
+        };
         img.src = src;
       });
     }
@@ -978,15 +1011,19 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       return { width, height };
     }
 
-    async function rasterizeSvg(svgText, targetSize) {
+    async function rasterizeSvg(svgText, targetSize, signal, isCanceled) {
+      const canceled = () => (signal && signal.aborted) || (isCanceled && isCanceled());
+      if (canceled()) throw createAbortError();
+
       const { width, height } = getSvgRasterDimensions(svgText, targetSize);
       const svgUrl = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' }));
       let img;
       try {
-        img = await loadHtmlImage(svgUrl);
+        img = await loadHtmlImage(svgUrl, signal);
       } finally {
         URL.revokeObjectURL(svgUrl);
       }
+      if (canceled()) throw createAbortError();
 
       const offCanvas = document.createElement('canvas');
       offCanvas.width = width;
@@ -1000,15 +1037,24 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
       try {
         origData = offCtx.getImageData(0, 0, width, height);
       } catch (err) {
+        if (canceled()) throw createAbortError();
         throw new Error(getMessage('svgRasterizeFailed'));
       }
+      if (canceled()) throw createAbortError();
 
       return { width, height, originalImageData: origData, canvas: offCanvas };
     }
 
-    async function loadSvgItem(file, baseName) {
-      const svgText = ensureSvgNamespace(await readFileText(file));
-      const rendered = await rasterizeSvg(svgText, getSvgRenderTarget());
+    async function loadSvgItem(file, baseName, requestId, signal) {
+      const canceled = () => signal.aborted || requestId !== loadRequestId;
+      if (canceled()) throw createAbortError();
+
+      const svgText = ensureSvgNamespace(await readFileText(file, signal));
+      if (canceled()) throw createAbortError();
+
+      const rendered = await rasterizeSvg(svgText, getSvgRenderTarget(), signal);
+      if (canceled()) throw createAbortError();
+
       return {
         id: Math.random().toString(36).slice(2, 9),
         baseName: baseName,
@@ -1032,10 +1078,12 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
 
       try {
         const results = await Promise.all(svgItems.map(item =>
-          rasterizeSvg(item.sourceSvg, targetSize)
+          rasterizeSvg(item.sourceSvg, targetSize, null, () => requestId !== svgRenderRequestId)
             .then(rendered => ({ item, rendered }))
             .catch(err => {
-              alert(getMessage('resizeError', item.origName, err.message));
+              if (requestId === svgRenderRequestId) {
+                alert(getMessage('resizeError', item.origName, err.message));
+              }
               return null;
             })
         ));
@@ -1086,7 +1134,9 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
           const baseName = file.name.replace(/\.[^/.]+$/, '');
 
           if (isSvg) {
-            loadSvgItem(file, baseName)
+            const controller = new AbortController();
+            trackCancel(() => controller.abort());
+            loadSvgItem(file, baseName, requestId, controller.signal)
               .then(finish)
               .catch(err => {
                 if (requestId === loadRequestId) {
