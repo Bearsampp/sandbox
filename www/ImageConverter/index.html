@@ -639,6 +639,13 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
     }
 
     let loadedItems = [];
+    let loadRequestId = 0;
+    const pendingFileLoads = new Set();
+
+    function cancelPendingFileLoads() {
+      pendingFileLoads.forEach(cancel => cancel());
+      pendingFileLoads.clear();
+    }
 
     if (svgRenderSizeSelect) {
       svgRenderSizeSelect.addEventListener('change', function () {
@@ -694,6 +701,8 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
     });
 
     function resetAllFiles() {
+      loadRequestId++;
+      cancelPendingFileLoads();
       loadedItems = [];
       pngInput.value = '';
       brightnessRange.value = 0;
@@ -1039,28 +1048,46 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
         return;
       }
 
+      const requestId = loadRequestId;
       const loadPromises = validFiles.map(file => {
         return new Promise(resolve => {
+          let cancelLoad = () => {};
+          const finish = value => {
+            pendingFileLoads.delete(cancelLoad);
+            resolve(value);
+          };
+          const trackCancel = fn => {
+            cancelLoad = fn;
+            pendingFileLoads.add(fn);
+          };
           const isTga = file.name.toLowerCase().endsWith('.tga');
           const isSvg = file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
           const baseName = file.name.replace(/\.[^/.]+$/, '');
 
           if (isSvg) {
             loadSvgItem(file, baseName)
-              .then(resolve)
+              .then(finish)
               .catch(err => {
-                alert(getMessage('readError', file.name, err.message));
-                resolve(null);
+                if (requestId === loadRequestId) {
+                  alert(getMessage('readError', file.name, err.message));
+                }
+                finish(null);
               });
             return;
           }
 
           if (isTga) {
             const reader = new FileReader();
+            trackCancel(() => {
+              reader.onload = null;
+              reader.onerror = null;
+              if (reader.readyState === FileReader.LOADING) reader.abort();
+              finish(null);
+            });
             reader.onload = function(event) {
               try {
                 const decoded = decodeTGAToCanvas(event.target.result);
-                resolve({
+                finish({
                   id: Math.random().toString(36).slice(2, 9),
                   baseName: baseName,
                   origName: file.name,
@@ -1071,14 +1098,27 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
                 });
               } catch (err) {
                 alert(getMessage('readError', file.name, err.message));
-                resolve(null);
+                finish(null);
               }
             };
+            reader.onerror = () => finish(null);
             reader.readAsArrayBuffer(file);
           } else {
             const reader = new FileReader();
+            let img = null;
+            trackCancel(() => {
+              reader.onload = null;
+              reader.onerror = null;
+              if (reader.readyState === FileReader.LOADING) reader.abort();
+              if (img) {
+                img.onload = null;
+                img.onerror = null;
+                img.src = '';
+              }
+              finish(null);
+            });
             reader.onload = function(event) {
-              const img = new Image();
+              img = new Image();
               img.onload = function() {
                 const offCanvas = document.createElement('canvas');
                 offCanvas.width = img.width;
@@ -1087,7 +1127,7 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
                 offCtx.drawImage(img, 0, 0);
                 const origData = offCtx.getImageData(0, 0, img.width, img.height);
 
-                resolve({
+                finish({
                   id: Math.random().toString(36).slice(2, 9),
                   baseName: baseName,
                   origName: file.name,
@@ -1098,16 +1138,18 @@ body { margin: 0; padding: 24px; background: #f1f5f9; font-family: system-ui, -a
                 });
               };
               img.onerror = function() {
-                resolve(null);
+                finish(null);
               };
               img.src = event.target.result;
             };
+            reader.onerror = () => finish(null);
             reader.readAsDataURL(file);
           }
         });
       });
 
       Promise.all(loadPromises).then(results => {
+        if (requestId !== loadRequestId) return;
         const validItems = results.filter(Boolean);
         loadedItems = loadedItems.concat(validItems);
         renderWorkspace();
