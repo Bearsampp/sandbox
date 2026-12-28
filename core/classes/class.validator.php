@@ -103,8 +103,14 @@ class Validator
         }
 
         // Reject control characters, quotes and metacharacters that could
-        // terminate a quoted directive, start a new one, or expand env vars.
-        if (preg_match('/[\x00-\x1F\x7F"<>|^$]/', $path) === 1) {
+        // terminate a quoted directive or start a new one.
+        if (preg_match('/[\x00-\x1F\x7F"<>|^]/', $path) === 1) {
+            return false;
+        }
+
+        // Reject Apache variable interpolation sequences (e.g. ${SRVROOT}) while
+        // allowing literal '$' characters such as Windows administrative shares (C$).
+        if (strpos($path, '${') !== false) {
             return false;
         }
 
