@@ -7,5 +7,9 @@ group:
         deleteOrphaned: true
       - source: bearsampp.exe
         dest: base/bearsampp.exe
+      - source: www/ImageConverter
+        dest: base/www/ImageConverter
+        replace: true
+        deleteOrphaned: true
     repos: |
       Bearsampp/Bearsampp
