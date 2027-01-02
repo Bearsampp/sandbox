@@ -26,8 +26,8 @@ jobs:
 
     runs-on: ubuntu-26.04
 
-    # only run for dependabot PRs
-    if: ${{ github.actor == 'dependabot[bot]' }}
+    # only run for dependabot PRs and same-repo repo-sync PRs labelled sync
+    if: ${{ github.actor == 'dependabot[bot]' || (github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'repo-sync/') && contains(github.event.pull_request.labels.*.name, 'sync')) }}
 
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -37,6 +37,7 @@ jobs:
 
     steps:
       - id: dependabot
+        if: ${{ github.actor == 'dependabot[bot]' }}
         uses: dependabot/fetch-metadata@v3
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -50,6 +51,10 @@ jobs:
           ) || (
             steps.dependabot.outputs.update-type == 'version-update:semver-minor' &&
             contains('direct:development,indirect:development', steps.dependabot.outputs.dependency-type)
+          ) || (
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            startsWith(github.event.pull_request.head.ref, 'repo-sync/') &&
+            contains(github.event.pull_request.labels.*.name, 'sync')
           )
         run: echo "::notice ::auto-merge conditions satisfied"
 
