@@ -197,6 +197,8 @@ class BinPostgresql extends Module
 
             return;
         }
+        $this->initData($this->symlinkPath);
+
         if (!file_exists($this->conf)) {
             $this->conf = $this->altConf;
         }
@@ -583,25 +585,7 @@ class BinPostgresql extends Module
     {
         $path = $path != null ? $path : Path::getModuleCurrentPath($this);
 
-        if (file_exists($path . '/data')) {
-            // Even if it exists, ensure placeholders are replaced in the whole folder
-            $filesToScan = FileScanner::getFilesToScan(array(
-                array(
-                    'path'      => $path,
-                    'includes'  => array('.conf', '.bat', '.ber'),
-                    'recursive' => true
-                )
-            ));
-            if (!empty($filesToScan)) {
-                Path::changePath($filesToScan);
-            }
-
-            return;
-        }
-
-        Batch::initializePostgresql($path);
-
-        // Replace placeholders in the newly created data directory and the whole version folder
+        // Replace placeholders (including ~BEARSAMPP_WIN_PATH~ in init.bat) before init.bat runs
         $filesToScan = FileScanner::getFilesToScan(array(
             array(
                 'path'      => $path,
@@ -611,6 +595,16 @@ class BinPostgresql extends Module
         ));
         if (!empty($filesToScan)) {
             Path::changePath($filesToScan);
+        }
+
+        if (file_exists($path . '/data')) {
+            return;
+        }
+
+        Batch::initializePostgresql($path);
+
+        if (!file_exists($path . '/data')) {
+            Log::error('PostgreSQL data directory could not be initialized: ' . $path . '/data');
         }
     }
 
